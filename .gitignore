@@ -1,0 +1,27 @@
+# Rust, Swift y paquetes de distribución
+/target/
+/dist/
+/.build/
+*.app/
+*.dSYM/
+*.dmg
+*.pkg
+DerivedData/
+xcuserdata/
+
+# macOS y editores
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+
+# Configuración local y credenciales de firma
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain-db

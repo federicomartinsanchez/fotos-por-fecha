@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>CFBundleName</key><string>Fotos por Fecha</string>
+<key>CFBundleDisplayName</key><string>Fotos por Fecha</string>
+<key>CFBundleIdentifier</key><string>local.fotosporfecha.organizador</string>
+<key>CFBundleExecutable</key><string>FotosPorFecha</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>Fotos.icns</string>
+<key>CFBundleDevelopmentRegion</key><string>es</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSRemovableVolumesUsageDescription</key><string>Se necesita acceso a la carpeta seleccionada para leer las fechas y mover las fotos que confirmes.</string>
+</dict>
+</plist>
