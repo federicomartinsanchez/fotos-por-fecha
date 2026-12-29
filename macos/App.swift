@@ -82,10 +82,10 @@ struct Welcome: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 152, height: 152)
                 .scaleEffect(dropping ? 1.1 : 1)
-            Text("Ordena tus fotos por fecha")
+            Text("Ordena tus fotos y vídeos por fecha")
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .padding(.top, 12)
-            Text("Elige una carpeta del Mac o de un disco externo. Se revisarán\ntambién las subcarpetas para agrupar las fotos por año y mes.")
+            Text("Elige una carpeta del Mac o de un disco externo. Se revisarán\ntambién las subcarpetas para agrupar los archivos por año y mes.")
                 .font(.system(size: 15)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).lineSpacing(4).padding(.top, 12)
             HStack(spacing: 11) {
@@ -108,7 +108,7 @@ struct Welcome: View {
             Text(dropping ? "Suelta la carpeta para analizarla" : "O arrastra una carpeta a esta ventana")
                 .foregroundStyle(.secondary).padding(.top, 11)
             Spacer()
-            Label("Podrás revisar cada destino antes de mover las fotos.", systemImage: "eye")
+            Label("Podrás revisar cada destino antes de mover los archivos.", systemImage: "eye")
                 .foregroundStyle(.secondary).font(.callout).padding(.bottom, 25)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,7 +147,12 @@ struct Preview: View {
                 Divider()
                 VStack(spacing: 0) {
                     HStack {
-                        Text(model.filter?.title ?? "Todas las fotos").font(.headline)
+                        Picker("Organizar", selection: $model.media) {
+                            ForEach(MediaFilter.allCases, id: \.self) { kind in
+                                Text(kind.rawValue).tag(kind)
+                            }
+                        }.labelsHidden().pickerStyle(.segmented).frame(width: 212)
+                        .help("Elige si quieres organizar fotos, vídeos o ambos")
                         Spacer()
                         HStack(spacing: 5) {
                             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -161,12 +166,12 @@ struct Preview: View {
                     }.padding(.horizontal, 16).padding(.vertical, 10)
                     Divider()
                     table
-                    if model.filter == .undated || !model.undatedSelection.isEmpty {
+                    if model.filter == .undated || !model.editableSelection.isEmpty {
                         Divider()
                         HStack {
-                            Text("Selecciona una o varias fotos sin fecha.").foregroundStyle(.secondary)
+                            Text("Selecciona los archivos para asignarles un destino.").foregroundStyle(.secondary)
                             Spacer()
-                            Button("Asignar año y mes…") { manual = true }.disabled(model.undatedSelection.isEmpty)
+                            Button("Asignar año y mes…") { manual = true }.disabled(model.editableSelection.isEmpty)
                         }.padding(12)
                     }
                 }.background(Color(nsColor: .controlBackgroundColor))
@@ -176,19 +181,21 @@ struct Preview: View {
                 if let message = model.message {
                     Text(message).foregroundStyle(.secondary)
                 } else {
-                    Text("Las fotos sin fecha se quedarán en su ubicación actual.").foregroundStyle(.secondary)
+                    Text(model.media == .videos ? "Selecciona un vídeo para ajustar su año y mes." :
+                         "Los archivos sin fecha se quedarán en su ubicación actual.").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(model.ready == 1 ? "Mover 1 foto…" : "Mover \(model.ready) fotos…") { confirm = true }
+                Button(model.moveTitle) { confirm = true }
                     .buttonStyle(.borderedProminent).controlSize(.large).tint(.teal).disabled(model.ready == 0)
             }.padding(.horizontal, 20).padding(.vertical, 14)
         }
+        .onChange(of: model.media) { model.selection.removeAll(); model.message = nil }
         .onChange(of: model.search) { model.selection.removeAll() }
-        .alert("¿Mover todas las fotos pendientes?", isPresented: $confirm) {
+        .alert("¿Confirmas estos movimientos?", isPresented: $confirm) {
             Button("Cancelar", role: .cancel) {}
-            Button("Mover", role: .destructive) { model.start(.move) }
+            Button("Mover", role: .destructive) { model.start(.move(model.media)) }
         } message: {
-            Text("Se moverán \(model.ready) archivos dentro de «\(root.lastPathComponent)», incluidos los que no estén visibles con el filtro actual. Se crearán carpetas por año y mes. No se sobrescribirán archivos. Este cambio no se puede deshacer desde la app.")
+            Text("Fotos: \(model.ready - model.readyVideos) · Vídeos: \(model.readyVideos)\n\nSe moverán los archivos pendientes dentro de «\(root.lastPathComponent)», aunque la búsqueda o el filtro de estado los oculten. Se crearán carpetas por año y mes. No se sobrescribirán archivos. Este cambio no se puede deshacer desde la app.")
         }
         .sheet(isPresented: $manual) { ManualDate(model: model) }
     }
@@ -214,11 +221,11 @@ struct Preview: View {
             model.filter = status
         } label: {
             HStack {
-                Image(systemName: status?.symbol ?? "photo.stack")
+                Image(systemName: status?.symbol ?? "photo.on.rectangle")
                     .foregroundStyle(status?.color ?? .teal).frame(width: 16)
-                Text(status?.title ?? "Todas")
+                Text(status?.title ?? "Todos")
                 Spacer()
-                Text(String(status.map { model.counts[$0, default: 0] } ?? model.photos.count))
+                Text(String(status.map { model.counts[$0, default: 0] } ?? model.mediaCount))
                     .monospacedDigit().foregroundStyle(.secondary)
             }
             .padding(9).background(active ? Color.teal.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
@@ -231,7 +238,8 @@ struct Preview: View {
         return Table(rows, selection: $model.selection) {
             TableColumn("Archivo original") { row in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.filename).fontWeight(.medium).truncationMode(.middle)
+                    Label(row.filename, systemImage: row.isVideo ? "video.fill" : "photo")
+                        .labelStyle(PathLabel()).fontWeight(.medium).truncationMode(.middle)
                     Text(row.folder.isEmpty ? "Carpeta principal" : row.folder)
                         .font(.caption).foregroundStyle(.secondary).truncationMode(.middle)
                 }.lineLimit(1).padding(.vertical, 6).help(row.source)
@@ -255,17 +263,17 @@ struct Preview: View {
             }.width(min: 140, ideal: 185)
         }
         .contextMenu(forSelectionType: Int.self) { ids in
-            if let id = ids.first, model.photos.indices.contains(id) {
-                Button("Mostrar en Finder") { model.reveal(model.photos[id]) }
+            if let id = ids.first, model.items.indices.contains(id) {
+                Button("Mostrar en Finder") { model.reveal(model.items[id]) }
             }
         } primaryAction: { ids in
-            if let id = ids.first, model.photos.indices.contains(id) { model.reveal(model.photos[id]) }
+            if let id = ids.first, model.items.indices.contains(id) { model.reveal(model.items[id]) }
         }
         .overlay {
             if rows.isEmpty {
-                ContentUnavailableView(model.photos.isEmpty ? "No se encontraron fotos" : "Sin resultados",
+                ContentUnavailableView(model.items.isEmpty ? "No se encontraron fotos ni vídeos" : "Sin resultados",
                     systemImage: "photo.on.rectangle",
-                    description: Text(model.photos.isEmpty ? "Prueba con otra carpeta." : "Cambia el filtro o la búsqueda."))
+                    description: Text(model.items.isEmpty ? "Prueba con otra carpeta." : "Cambia el filtro o la búsqueda."))
             }
         }
     }
@@ -280,7 +288,7 @@ struct ManualDate: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Asignar año y mes").font(.title2.bold())
-            Text("Fotos seleccionadas: \(model.undatedSelection.count). Esta elección solo cambia el destino en la vista previa.")
+            Text("Archivos seleccionados: \(model.editableSelection.count). Esta elección solo cambia el destino en la vista previa.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Picker("Año", selection: $year) {
                 ForEach((1800...max(2100, year)).reversed(), id: \.self) { value in Text(String(value)).tag(value) }
@@ -292,7 +300,7 @@ struct ManualDate: View {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Asignar") {
-                    let ids = model.undatedSelection
+                    let ids = model.editableSelection
                     dismiss()
                     model.start(.assign(ids, year, month))
                 }.keyboardShortcut(.defaultAction)

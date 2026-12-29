@@ -7,7 +7,7 @@ use std::{
     ptr::null,
 };
 
-fn parse(s: &str) -> Option<Month> {
+pub(crate) fn parse(s: &str) -> Option<Month> {
     let b = s.trim().as_bytes();
     let (year, month, day) = match b {
         [_, _, _, _, sep @ (b':' | b'-'), _, _, sep2, _, _, rest @ ..]
@@ -48,6 +48,9 @@ unsafe extern "C" {
         is_dir: u8,
     ) -> Ref;
     fn CFRelease(obj: Ref);
+    fn CFStringCreateMutable(alloc: Ref, max_len: isize) -> Ref;
+    fn CFStringAppendCString(s: Ref, bytes: *const c_char, encoding: u32);
+    fn CFStringNormalize(s: Ref, form: isize);
     fn CFDictionaryGetValue(dict: Ref, key: Ref) -> Ref;
     fn CFGetTypeID(obj: Ref) -> usize;
     fn CFDictionaryGetTypeID() -> usize;
@@ -78,6 +81,23 @@ impl Owned {
 impl Drop for Owned {
     fn drop(&mut self) {
         unsafe { CFRelease(self.0) }
+    }
+}
+
+pub(crate) fn composed_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::ffi::{CStr, CString};
+    const UTF8: u32 = 0x08000100;
+    const FORM_C: isize = 2;
+    let bytes = CString::new(path.to_str()?).ok()?;
+    let mut buffer = vec![0i8; bytes.as_bytes().len() * 3 + 1];
+    unsafe {
+        let s = Owned::new(CFStringCreateMutable(null(), 0)).ok()?;
+        CFStringAppendCString(s.0, bytes.as_ptr(), UTF8);
+        CFStringNormalize(s.0, FORM_C);
+        if CFStringGetCString(s.0, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0 {
+            return None;
+        }
+        Some(CStr::from_ptr(buffer.as_ptr()).to_str().ok()?.into())
     }
 }
 

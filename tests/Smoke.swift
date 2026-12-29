@@ -21,7 +21,7 @@ struct Smoke {
         let dir = manager.temporaryDirectory.appendingPathComponent("Fotos de viaje " + UUID().uuidString)
         try manager.createDirectory(at:dir,withIntermediateDirectories:false)
         defer { try? manager.removeItem(at:dir) }
-        let files = ["original.heic","original.jpg","iptc.jpg","undated.jpg"]
+        let files = ["original.heic","original.jpg","iptc.jpg","undated.jpg","camera.mov","trip.mp4"]
         for file in files {
             try manager.copyItem(at:URL(fileURLWithPath:"tests/fixtures/\(file)"),to:dir.appendingPathComponent(file))
         }
@@ -35,22 +35,31 @@ struct Smoke {
         }
         try snapshot("welcome")
         run(.scan(dir))
-        precondition(m.ready == 3 && m.photos.count == 4 && m.counts[.undated] == 1)
+        precondition(m.ready == 5 && m.items.count == 6 && m.readyVideos == 2 && m.counts[.undated] == 1)
         try snapshot("preview")
+        m.media = .videos
+        precondition(m.visible.count == 2 && m.visible.allSatisfy { $0.isVideo && $0.editable })
+        precondition(m.ready == 2 && m.mediaCount == 2)
+        run(.move(m.media))
+        precondition(m.counts[.moved] == 2 && m.ready == 0)
+        precondition(manager.fileExists(atPath: dir.appendingPathComponent("original.jpg").path))
+        m.media = .images
+        precondition(m.visible.count == 4)
         m.filter = .undated
         m.selection = Set(m.visible.map(\.id))
-        precondition(m.undatedSelection.count == 1)
-        run(.assign(m.undatedSelection, 2019, 8))
-        precondition(m.ready == 4)
-        run(.move)
-        precondition(m.counts[.moved] == 4)
-        for row in m.photos {
+        precondition(m.editableSelection.count == 1)
+        run(.assign(m.editableSelection, 2019, 8))
+        precondition(m.ready == 4 && m.readyVideos == 0)
+        run(.move(m.media))
+        m.media = .all
+        precondition(m.counts[.moved] == 6)
+        for row in m.items {
             let from = URL(fileURLWithPath: "tests/fixtures/\(row.source)")
             let to = dir.appendingPathComponent(row.target)
             precondition(manager.contentsEqual(atPath:from.path,andPath:to.path))
         }
         run(.scan(dir))
-        precondition(m.ready == 0 && m.counts[.inPlace] == 3 && m.counts[.undated] == 1)
-        print("OK · SwiftUI → Rust → ImageIO → 4 fotos intactas y 0 pendientes al repetir")
+        precondition(m.ready == 0 && m.counts[.inPlace] == 5 && m.counts[.undated] == 1)
+        print("OK · SwiftUI → Rust → ImageIO → 4 fotos y 2 vídeos intactos y 0 pendientes al repetir")
     }
 }

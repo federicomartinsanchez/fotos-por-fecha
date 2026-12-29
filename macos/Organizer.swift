@@ -10,7 +10,7 @@ enum Status: UInt8, CaseIterable {
         case .inPlace: "En su sitio"
         case .undated: "Sin fecha"
         case .issue: "Errores"
-        case .moved: "Movidas"
+        case .moved: "Movidos"
         }
     }
 
@@ -35,23 +35,31 @@ enum Status: UInt8, CaseIterable {
     }
 }
 
-struct Photo: Identifiable {
+enum MediaFilter: String, CaseIterable {
+    case all = "Todos", images = "Fotos", videos = "Vídeos"
+}
+
+struct MediaItem: Identifiable {
     let id: Int
     let source, target: String
     let status: Status
+    let isVideo: Bool
     let note: String
+    var editable: Bool {
+        status == .undated || (isVideo && (status == .ready || status == .inPlace))
+    }
     var filename: String { (source as NSString).lastPathComponent }
     var folder: String { (source as NSString).deletingLastPathComponent }
     var destination: String { (target as NSString).deletingLastPathComponent }
 }
 
 enum Operation {
-    case scan(URL), move, assign([Int], Int, Int)
+    case scan(URL), move(MediaFilter), assign([Int], Int, Int)
 
     var title: String {
         switch self {
-        case .scan: "Buscando fotos…"
-        case .move: "Moviendo fotos…"
+        case .scan: "Buscando fotos y vídeos…"
+        case .move: "Moviendo archivos…"
         case .assign: "Actualizando la vista previa…"
         }
     }
@@ -61,7 +69,7 @@ enum Operation {
 private final class Worker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "fotos.engine", qos: .userInitiated)
     private var plan: UnsafeMutableRawPointer?
-    private var photos = [Photo]()
+    private var items = [MediaItem]()
     private var failure: String?
     private let lock = NSLock()
     private var stopped = false
@@ -87,7 +95,7 @@ private final class Worker: @unchecked Sendable {
     }
 
     func run(_ op: Operation, update: @escaping (Int, Int) -> Void,
-             completion: @escaping ([Photo]?, String?, Bool) -> Void) {
+             completion: @escaping ([MediaItem]?, String?, Bool) -> Void) {
         lock.withLock { stopped = false }
         queue.async { [self] in
             let ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -106,22 +114,22 @@ private final class Worker: @unchecked Sendable {
                     fp_free(plan)
                     plan = result
                 }
-            case .move:
-                fp_move(plan, ctx, callback)
+            case .move(let scope):
+                fp_move(plan, scope == .videos ? 0 : 1, scope == .images ? 0 : 1, ctx, callback)
             case let .assign(indices, year, month):
                 fp_assign(plan, indices, indices.count, UInt16(year), UInt16(month))
             }
             report = nil
             let cancelled = lock.withLock { stopped }
             if failure == nil {
-                fp_rows(plan, ctx, { ctx, index, src, dst, state, note in
-                    Worker.from(ctx).photos.append(Photo(id: index, source: String(cString: src!),
+                fp_rows(plan, ctx, { ctx, index, src, dst, state, video, note in
+                    Worker.from(ctx).items.append(MediaItem(id: index, source: String(cString: src!),
                         target: String(cString: dst!), status: Status(rawValue: state)!,
-                        note: String(cString: note!)))
+                        isVideo: video != 0, note: String(cString: note!)))
                 })
             }
-            completion(failure == nil ? photos : nil, cancelled ? nil : failure, cancelled)
-            photos = []
+            completion(failure == nil ? items : nil, cancelled ? nil : failure, cancelled)
+            items = []
         }
     }
 }
@@ -129,29 +137,41 @@ private final class Worker: @unchecked Sendable {
 @MainActor
 final class Organizer: ObservableObject {
     @Published private(set) var root: URL?
-    @Published private(set) var photos = [Photo]()
-    @Published private(set) var counts = [Status: Int]()
+    @Published private(set) var items = [MediaItem]()
+    private var totals = [MediaFilter: [Status: Int]]()
+    var counts: [Status: Int] { totals[media, default: [:]] }
+    var mediaCount: Int { counts.values.reduce(0, +) }
     @Published private(set) var busy: Operation?
     @Published private(set) var progress = (0, 0)
     @Published var warning: String?
     @Published var message: String?
     @Published var filter: Status?
+    @Published var media: MediaFilter = .all
+    var readyVideos: Int { media == .images ? 0 : totals[.videos]?[.ready] ?? 0 }
+    var moveTitle: String {
+        switch media {
+        case .all: ready == 1 ? "Mover 1 archivo…" : "Mover \(ready) archivos…"
+        case .images: ready == 1 ? "Mover 1 foto…" : "Mover \(ready) fotos…"
+        case .videos: ready == 1 ? "Mover 1 vídeo…" : "Mover \(ready) vídeos…"
+        }
+    }
     @Published var search = ""
     @Published var selection = Set<Int>()
     @Published var stopping = false
     private let worker = Worker()
 
     var ready: Int { counts[.ready, default: 0] }
-    var visible: [Photo] {
-        if filter == nil && search.isEmpty { return photos }
-        return photos.filter { row in
+    var visible: [MediaItem] {
+        if filter == nil && media == .all && search.isEmpty { return items }
+        return items.filter { row in
             (filter == nil || row.status == filter) &&
+            (media == .all || (media == .videos) == row.isVideo) &&
             (search.isEmpty || row.source.localizedStandardContains(search)
              || row.target.localizedStandardContains(search))
         }
     }
-    var undatedSelection: [Int] {
-        selection.filter { photos.indices.contains($0) && photos[$0].status == .undated }.sorted()
+    var editableSelection: [Int] {
+        selection.filter { items.indices.contains($0) && items[$0].editable }.sorted()
     }
 
     func choose() {
@@ -161,7 +181,7 @@ final class Organizer: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Analizar carpeta"
-        panel.message = "Se incluirán las subcarpetas. Podrás revisar los cambios antes de mover las fotos."
+        panel.message = "Se incluirán las subcarpetas. Podrás revisar los cambios antes de mover las fotos y los vídeos."
         if panel.runModal() == .OK, let url = panel.url { start(.scan(url)) }
     }
 
@@ -179,19 +199,23 @@ final class Organizer: ObservableObject {
                 self.busy = nil
                 self.warning = error
                 guard let rows else { return }
-                self.photos = rows
-                self.counts = rows.reduce(into: [:]) { $0[$1.status, default: 0] += 1 }
+                self.items = rows
+                self.totals = rows.reduce(into: [:]) { counts, row in
+                    counts[.all, default: [:]][row.status, default: 0] += 1
+                    counts[row.isVideo ? .videos : .images, default: [:]][row.status, default: 0] += 1
+                }
                 self.selection.removeAll()
                 self.search = ""
                 self.filter = nil
                 switch operation {
                 case .scan(let url):
+                    self.media = .all
                     self.root = url
                     self.message = nil
                 case .move:
                     let moved = self.counts[.moved, default: 0] - previous
                     let errors = self.counts[.issue, default: 0]
-                    self.message = (stopped ? "Proceso detenido. " : "") + "Fotos movidas: \(moved)." +
+                    self.message = (stopped ? "Proceso detenido. " : "") + "Archivos movidos: \(moved)." +
                         (errors > 0 ? " Revisa los errores (\(errors))." : "")
                 case .assign:
                     self.message = "Fecha asignada en la vista previa. Los metadatos se conservarán."
@@ -205,9 +229,9 @@ final class Organizer: ObservableObject {
         worker.stop()
     }
 
-    func reveal(_ photo: Photo) {
+    func reveal(_ item: MediaItem) {
         guard let root else { return }
-        let path = photo.status == .moved ? photo.target : photo.source
+        let path = item.status == .moved ? item.target : item.source
         NSWorkspace.shared.activateFileViewerSelecting([root.appendingPathComponent(path)])
     }
 }

@@ -7,3 +7,5 @@
 *.jpg binary
 *.heic binary
 *.png binary
+*.mov binary
+*.mp4 binary

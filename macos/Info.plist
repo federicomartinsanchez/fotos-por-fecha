@@ -9,10 +9,10 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Fotos.icns</string>
 <key>CFBundleDevelopmentRegion</key><string>es</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSRemovableVolumesUsageDescription</key><string>Se necesita acceso a la carpeta seleccionada para leer las fechas y mover las fotos que confirmes.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Se necesita acceso a la carpeta seleccionada para leer las fechas y mover las fotos y los vídeos que confirmes.</string>
 </dict>
 </plist>

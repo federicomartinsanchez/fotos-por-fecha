@@ -1,6 +1,7 @@
-//! Local, two-phase photo organizer. Scanning never creates directories.
+//! Local, two-phase photo and video organizer. Scanning never creates directories.
 mod bridge;
 mod metadata;
+mod video;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -55,6 +56,9 @@ pub struct Row {
     stamp: Option<Stamp>,
 }
 impl Row {
+    pub fn is_video(&self) -> bool {
+        video::supported(&self.source)
+    }
     fn problem(path: PathBuf, reason: impl ToString) -> Self {
         Self {
             source: path,
@@ -172,7 +176,7 @@ impl Plan {
         let meta = fs::metadata(&root)?;
         if !meta.is_dir() || root.ancestors().any(package) || root.parent().is_none() {
             return Err(invalid(
-                "Elige una carpeta de fotos fuera de una fototeca o aplicación.",
+                "Elige una carpeta fuera de una fototeca o aplicación.",
             ));
         }
         let mut plan = Self {
@@ -226,7 +230,11 @@ impl Plan {
                     pending.push(path);
                     continue;
                 }
-                if !m.is_file() || !is_image(&path) {
+                if !m.is_file() {
+                    continue;
+                }
+                let video = video::supported(&path);
+                if !video && !is_image(&path) {
                     continue;
                 }
                 if path.to_str().is_none() {
@@ -235,7 +243,12 @@ impl Plan {
                     continue;
                 }
                 let index = plan.rows.len();
-                match metadata::read(&full) {
+                let result = if video {
+                    video::read(&full)
+                } else {
+                    metadata::read(&full)
+                };
+                match result {
                     Ok(date) => {
                         plan.rows.push(Row {
                             source: path,
@@ -268,9 +281,28 @@ impl Plan {
 
     pub fn set_month(&mut self, indices: &[usize], month: Month) {
         for &i in indices {
-            if self.rows.get(i).is_some_and(|r| r.state == State::Undated) {
-                self.assign(i, month, "Manual")
+            let Some(row) = self.rows.get(i) else {
+                continue;
+            };
+            if row.state != State::Undated
+                && !(row.is_video() && matches!(row.state, State::Ready | State::InPlace))
+            {
+                continue;
             }
+            if row.state == State::Ready {
+                if let Some(target) = &row.target {
+                    if target.parent() == Some(month.folder().as_path()) {
+                        continue;
+                    }
+                    self.reserved
+                        .remove(&target.to_string_lossy().to_lowercase());
+                    let original = target.with_file_name(row.source.file_name().unwrap());
+                    self.next_suffix
+                        .remove(&original.to_string_lossy().to_lowercase());
+                }
+            }
+            self.rows[i].target = None;
+            self.assign(i, month, "Manual")
         }
     }
 
@@ -326,7 +358,7 @@ impl Plan {
             row.note = if path == original {
                 label.to_string()
             } else {
-                format!("{label} · Renombrada")
+                format!("{label} · Renombrado")
             };
             row.target = Some(path);
             row.state = State::Ready;
@@ -360,11 +392,20 @@ impl Plan {
         }
     }
 
-    pub fn apply(&mut self, mut progress: impl FnMut(usize, usize) -> bool) {
-        let total = self.rows.iter().filter(|r| r.state == State::Ready).count();
+    pub fn apply(&mut self, progress: impl FnMut(usize, usize) -> bool) {
+        self.apply_matching(|_| true, progress);
+    }
+
+    fn apply_matching(
+        &mut self,
+        include: impl Fn(&Row) -> bool,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) {
+        let pending = |r: &Row| r.state == State::Ready && include(r);
+        let total = self.rows.iter().filter(|r| pending(r)).count();
         let mut done = 0;
         for i in 0..self.rows.len() {
-            if self.rows[i].state != State::Ready {
+            if !pending(&self.rows[i]) {
                 continue;
             }
             if !progress(done, total) {
@@ -484,5 +525,24 @@ fn verified_transfer(from: &Path, to: &Path, expected: &Stamp) -> io::Result<()>
             "El archivo cambió durante la copia. Revisa ambas ubicaciones.",
         ));
     }
-    fs::remove_file(from)
+    match fs::remove_file(from) {
+        Err(err)
+            if err.kind() == io::ErrorKind::NotFound && !from.as_os_str().as_bytes().is_ascii() =>
+        {
+            // exFAT can return decomposed accents in readdir but require the
+            // composed spelling for unlink. Never remove a different entry.
+            let Some(composed) = metadata::composed_path(from) else {
+                return Err(err);
+            };
+            if composed == from
+                || Stamp::from(&open(&composed)?.metadata()?) != *expected
+                || !ours(&output)?
+                || Stamp::from(&output.metadata()?) != copied
+            {
+                return Err(err);
+            }
+            fs::remove_file(composed)
+        }
+        result => result,
+    }
 }

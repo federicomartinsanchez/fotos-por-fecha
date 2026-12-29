@@ -9,7 +9,7 @@ use std::{
 type Context = *mut c_void;
 type Progress = extern "C" fn(Context, usize, usize) -> u8;
 type Failure = extern "C" fn(Context, *const c_char);
-type Visit = extern "C" fn(Context, usize, *const c_char, *const c_char, u8, *const c_char);
+type Visit = extern "C" fn(Context, usize, *const c_char, *const c_char, u8, u8, *const c_char);
 fn string(s: &str) -> CString {
     CString::new(s.replace('\0', "�")).unwrap()
 }
@@ -42,8 +42,23 @@ unsafe extern "C" fn fp_assign(p: *mut Plan, indices: *const usize, n: usize, y:
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fp_move(p: *mut Plan, ctx: Context, progress: Progress) {
-    unsafe { &mut *p }.apply(|n, m| progress(ctx, n, m) != 0);
+unsafe extern "C" fn fp_move(
+    p: *mut Plan,
+    images: u8,
+    videos: u8,
+    ctx: Context,
+    progress: Progress,
+) {
+    unsafe { &mut *p }.apply_matching(
+        |row| {
+            if row.is_video() {
+                videos != 0
+            } else {
+                images != 0
+            }
+        },
+        |n, m| progress(ctx, n, m) != 0,
+    );
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fp_rows(p: *const Plan, ctx: Context, visit: Visit) {
@@ -62,6 +77,7 @@ unsafe extern "C" fn fp_rows(p: *const Plan, ctx: Context, visit: Visit) {
             src.as_ptr(),
             target.as_ptr(),
             r.state as u8,
+            u8::from(r.is_video()),
             note.as_ptr(),
         )
     }
